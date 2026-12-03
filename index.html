@@ -91,6 +91,15 @@
   #gradePanel.bad .gp-big{opacity:.45}
   #gradePanel .gp-btns button:disabled{opacity:.7}
   #gradePanel .gp-btns{display:flex;gap:8px;margin-top:8px}
+  #gradePanel .gp-min{position:absolute;top:6px;right:8px;width:34px;height:28px;border-radius:8px;border:1px solid var(--line);background:var(--panel2);color:#fff;font-size:16px;font-weight:900;line-height:1}
+  #gradePanel .gp-fix{margin-right:40px}
+  #gradePanel.mini{padding-top:8px;padding-bottom:8px}
+  #gradePanel.mini .gp-row,#gradePanel.mini .gp-sub,#gradePanel.mini #gpWarn,#gradePanel.mini #gpMsg,#gradePanel.mini #gpTarget{display:none!important}
+  #gradePanel.mini .gp-top{display:flex;align-items:center;gap:8px;margin-right:40px}
+  #gradePanel.mini .gp-fix{margin:0;flex:1 1 auto;min-width:0;font-size:12px;padding:6px;white-space:nowrap;overflow:hidden}
+  #gradePanel.mini .gp-big{font-size:20px;margin:0;white-space:nowrap;flex:0 0 auto}
+  #gradePanel.mini .gp-btns{margin-top:6px}
+  #gradePanel.mini .gp-btns button{padding:9px 6px}
   #gradePanel .gp-btns button{flex:1;border:0;border-radius:10px;padding:11px 6px;font-weight:800;font-size:15px;background:var(--panel2);color:#fff;border:1px solid var(--line)}
   #gradePanel .gp-btns button.pri{background:var(--accent);color:#111;border-color:var(--accent)}
   .resid{display:grid;grid-template-columns:1fr auto;gap:2px 10px;font-size:14px;margin-top:8px}
@@ -417,7 +426,7 @@
 <div class="toast" id="toast"></div>
 
 <script>
-const VERSION = '1.8.0';
+const VERSION = '1.8.1';
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 
@@ -1433,7 +1442,8 @@ let lastGradeDraw = 0, gradeBuilt = false;
 function buildGrade(){
   const el = $('#gradePanel');
   el.innerHTML = `
-    <div id="gpFix" class="gp-fix none">WAITING FOR GPS</div>
+    <button class="gp-min" id="gpMin" aria-label="Minimize panel">▾</button>
+    <div class="gp-top"><div id="gpFix" class="gp-fix none">WAITING FOR GPS</div><div class="gp-big mini-big" id="gpBigMini" style="display:none"></div></div>
     <div id="gpMsg" class="gp-sub" style="display:none"></div>
     <div id="gpLive">
       <div class="gp-row"><span>Ground</span><b id="gpGround">—</b><span>Target</span><b id="gpTgt">—</b></div>
@@ -1449,6 +1459,15 @@ function buildGrade(){
   $('#gpCal').onclick = openCal;
   $('#gpTarget').onclick = () => openSheet({ kind: 'gtarget' });
   $('#gpRec').onclick = recordGpsShot;
+  // v1.8.1: minimize the panel to a slim bar so the plan stays visible
+  const applyMini = () => {
+    const m = localStorage.getItem('sg:gpMini') === '1';
+    el.classList.toggle('mini', m);
+    $('#gpMin').textContent = m ? '▴' : '▾'; $('#gpMin').setAttribute('aria-label', m ? 'Expand panel' : 'Minimize panel');
+    $('#gpBig').style.display = m ? 'none' : ''; $('#gpBigMini').style.display = m ? '' : 'none';
+  };
+  $('#gpMin').onclick = e => { e.stopPropagation(); localStorage.setItem('sg:gpMini', localStorage.getItem('sg:gpMini') === '1' ? '0' : '1'); applyMini(); renderGrade(true); };
+  applyMini();
   gradeBuilt = true;
 }
 function renderGrade(force){
@@ -1482,7 +1501,7 @@ function renderGrade(force){
   }
   $('#gpGround').textContent = isNum(g) ? f2(g) : '—';
   $('#gpTgt').textContent = t ? f2(t.elev) + (t.offset ? ` −${t.offset}"` : '') : '—';
-  $('#gpBig').textContent = big; $('#gpBig').className = 'gp-big ' + cls;
+  $('#gpBig').textContent = big; $('#gpBig').className = 'gp-big ' + cls; $('#gpBigMini').textContent = big; $('#gpBigMini').className = 'gp-big ' + cls;
   $('#gpSub').textContent = sub;
   $('#gpTarget').textContent = t ? 'Change target' : 'Set target';
 }
