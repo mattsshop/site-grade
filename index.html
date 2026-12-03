@@ -65,6 +65,14 @@
   .fab.spots-btn{font-size:20px;color:#f59e0b}
   .fab.spots-btn.off{color:#64748b;text-decoration:line-through}
   .hide-spots .pin.target{display:none}
+  .pin.old{opacity:.55} .pin.old .dot{width:12px;height:12px;border-width:2px}
+  .pin .dl{display:block;margin-top:2px;font-size:11px;background:#111827!important}
+  #viewPill{position:absolute;left:10px;top:62px;z-index:5;background:rgba(17,24,31,.92);color:#fde68a;border:1px solid #f59e0b;
+    border-radius:10px;padding:6px 10px;font:700 13px system-ui,sans-serif;pointer-events:auto;display:none}
+  .setrow{display:flex;gap:8px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
+  .setrow .t{flex:1;min-width:0}.setrow .t b{display:block;font-size:15px}.setrow .t span{font-size:12px;color:var(--muted)}
+  .setrow button{flex:0 0 auto;width:auto;margin:0;padding:8px 10px;font-size:13px}
+  td.d{font-weight:800}
   #stage.cad-only #planImg{visibility:hidden}
   #stage.cad-only{background:#fff}
   #stage.cad-both #cadImg{opacity:.85}
@@ -160,6 +168,7 @@
   <!-- PLAN -->
   <section class="view active" id="planView">
     <div id="stage"><img id="planImg" alt="Site plan"><img id="cadImg" alt="" style="position:absolute;left:0;top:0;display:none"><div id="pins"></div><div id="gpsAcc"></div><div id="gpsDot"></div></div>
+    <button id="viewPill"></button>
     <div class="plan-tools">
       <div class="seg" id="modeSeg">
         <button data-mode="shoot" class="on">Shoot</button>
@@ -284,16 +293,41 @@
   <section class="view" id="logView">
     <div class="pad">
       <div class="card">
+        <h2>Shot sets</h2>
+        <div class="muted">Each day's shots are saved as their own set. Start a new set any time, then compare it to an older one.</div>
+        <div class="resid" id="curSetInfo"></div>
+        <div class="row" style="display:flex;gap:8px">
+          <button class="btn ghost sm" id="newSet" style="margin:0">Start new set</button>
+          <button class="btn ghost sm" id="renameSet" style="margin:0">Rename current</button>
+        </div>
+        <label style="display:block;margin-top:12px;font-size:13px;color:var(--muted)">Show on plan &amp; log</label>
+        <select id="viewSel" style="width:100%;font-size:16px;padding:10px;border-radius:10px;background:#0d141b;color:var(--text);border:1px solid var(--line)"></select>
+      </div>
+
+      <div class="card">
         <h2>Shot log</h2>
         <div id="logSummary" class="muted"></div>
         <div style="overflow-x:auto;margin-top:8px">
           <table>
-            <thead><tr><th>#</th><th>Time</th><th>Point</th><th>Target</th><th>Rod</th><th>Result</th></tr></thead>
+            <thead id="logHead"><tr><th>#</th><th>Time</th><th>Point</th><th>Target</th><th>Rod</th><th>Result</th></tr></thead>
             <tbody id="logBody"></tbody>
           </table>
         </div>
         <button class="btn" id="shareCsv">Share / download CSV</button>
         <button class="btn ghost" id="sharePlan">Share marked-up plan (image)</button>
+      </div>
+
+      <div class="card">
+        <h2>Manage sets</h2>
+        <div class="muted">Export a set before deleting it. Deleting removes it from every synced device.</div>
+        <div id="setList"></div>
+        <label style="display:block;margin-top:12px;font-size:13px;color:var(--muted)">Bulk delete</label>
+        <div style="display:flex;gap:8px">
+          <select id="ageSel" style="flex:1;font-size:16px;padding:10px;border-radius:10px;background:#0d141b;color:var(--text);border:1px solid var(--line)">
+            <option value="30">Sets older than 30 days</option><option value="60">Sets older than 60 days</option><option value="90">Sets older than 90 days</option><option value="7">Sets older than 7 days</option>
+          </select>
+          <button class="btn danger sm" id="bulkDel" style="flex:0 0 auto;width:auto;margin:0">Delete</button>
+        </div>
         <button class="btn danger" id="clearLog">Clear all shots</button>
       </div>
     </div>
@@ -383,7 +417,7 @@
 <div class="toast" id="toast"></div>
 
 <script>
-const VERSION = '1.7.1';
+const VERSION = '1.8.0';
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 
@@ -574,7 +608,7 @@ function onTap(cx, cy){
     S.geo.push(n); save(); renderPins(); return openCtl(n);
   }
   const tgt = S.points.find(near);
-  const shot = [...S.shots].reverse().find(near);
+  const shot = [...visibleShots()].reverse().find(near);
   if (mode === 'point') {
     if (tgt) return openSheet({ kind: 'point', point: tgt });
     return openSheet({ kind: 'point', x: px, y: py });
@@ -588,6 +622,7 @@ function onTap(cx, cy){
 /* ---------- pins ---------- */
 function renderPins(){
   if (typeof applySpots === 'function') applySpots();
+  ensureSets();
   const html = [];
   if (mode === 'cal' || pendingMove) for (const c of S.geo) {
     const ok = isNum(c.lat) && isNum(c.lon);
@@ -596,12 +631,17 @@ function renderPins(){
   for (const p of S.points) {
     html.push(`<div class="pin target" style="left:${p.x}px;top:${p.y}px"><div class="dot"></div><div class="lbl">${p.name && !/^Spot\b/.test(p.name) ? esc(p.name) + ' · ' : ''}${f2(p.elev)}${p.offset ? ' −' + p.offset + '"' : ''}</div></div>`);
   }
-  for (const s of S.shots) {
+  const cmp = compareSet();
+  if (cmp) for (const s of S.shots.filter(x => x.set === cmp && isNum(x.x))) {
+    html.push(`<div class="pin old" style="left:${s.x}px;top:${s.y}px"><div class="dot" style="background:#94a3b8"></div></div>`);
+  }
+  for (const s of visibleShots()) {
     if (!isNum(s.x) || !isNum(s.y)) continue;
-    const r = shotResult(s);
-    html.push(`<div class="pin ${r.cls}" style="left:${s.x}px;top:${s.y}px"><div class="dot"></div><div class="lbl">${resultText(r)}</div></div>`);
+    const r = shotResult(s), d = cmp ? changeVs(s, cmp) : null;
+    html.push(`<div class="pin ${r.cls}" style="left:${s.x}px;top:${s.y}px"><div class="dot"></div><div class="lbl">${resultText(r)}${d ? `<span class="dl">${d.txt}</span>` : ''}</div></div>`);
   }
   $('#pins').innerHTML = html.join('');
+  renderViewPill();
 }
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -718,7 +758,7 @@ $('#shSave').onclick = () => {
   if (!isFinite(rod)) return toast('Enter the rod reading');
   if (ctx.shot) Object.assign(ctx.shot, { name, elev: e, offset: curOffset, rod });
   else S.shots.push({ n: S.nextShot++, time: Date.now(), name, elev: e, offset: curOffset, rod, hi: HI(),
-                      x: Math.round(ctx.x), y: Math.round(ctx.y), pointId: ctx.from?.id || null });
+                      x: Math.round(ctx.x), y: Math.round(ctx.y), pointId: ctx.from?.id || null, ...setStamp() });
   const r = compute(e, curOffset, rod);
   save(); renderPins(); closeSheet(); toast(`Saved – ${resultText(r)}`);
 };
@@ -811,29 +851,159 @@ $('#importPts').onchange = async e => {
   e.target.value = '';
 };
 
+/* ---------- v1.8: shot sets (history) ---------- */
+const dayKey = t => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+const dayName = t => new Date(t).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+const slugify = x => String(x).replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase();
+// the set new shots go into: today's set unless a new one was started today
+function currentSet(){
+  const today = dayKey(Date.now());
+  if (!S.curSet || S.curSet.day !== today) { S.curSet = { id: 'd-' + today, name: dayName(Date.now()), day: today }; save(); }
+  return S.curSet;
+}
+const setStamp = () => { const c = currentSet(); return { set: c.id, setName: c.name }; };
+// older shots (before v1.8) get a set for the day they were shot – same id on every device
+function ensureSets(){
+  let ch = false;
+  for (const s of S.shots) if (!s.set) { s.set = 'd-' + dayKey(s.time || Date.now()); s.setName = dayName(s.time || Date.now()); ch = true; }
+  if (ch) save();
+}
+function setsList(){
+  const m = new Map();
+  for (const s of S.shots) {
+    const e = m.get(s.set) || { id: s.set, name: s.setName || s.set, count: 0, first: Infinity, last: 0, gps: 0 };
+    e.count++; e.first = Math.min(e.first, s.time || 0); e.last = Math.max(e.last, s.time || 0); if (s.src === 'gps') e.gps++;
+    if (s.setName) e.name = s.setName;
+    m.set(s.set, e);
+  }
+  return [...m.values()].sort((a, b) => b.last - a.last);
+}
+const setName = id => (setsList().find(x => x.id === id) || {}).name || (S.curSet && S.curSet.id === id ? S.curSet.name : id);
+// view: 'all' | 'cur' | 'set:<id>' | 'cmp:<id>'
+function visibleShots(){
+  const v = S.view || 'all';
+  if (v === 'all') return S.shots;
+  if (v === 'cur' || v.startsWith('cmp:')) { const c = currentSet().id; return S.shots.filter(s => s.set === c); }
+  if (v.startsWith('set:')) return S.shots.filter(s => s.set === v.slice(4));
+  return S.shots;
+}
+const compareSet = () => (S.view || '').startsWith('cmp:') ? S.view.slice(4) : null;
+function viewLabel(){
+  const v = S.view || 'all';
+  if (v === 'all') return 'All shots';
+  if (v === 'cur') return 'Current set – ' + currentSet().name;
+  if (v.startsWith('set:')) return setName(v.slice(4));
+  return currentSet().name + ' vs ' + setName(v.slice(4));
+}
+// ground elevation a shot measured (laser: HI − rod; GPS: stored)
+const groundOf = s => s.src === 'gps' ? s.actual : (isNum(s.hi) && isNum(s.rod) ? s.hi - s.rod : shotResult(s).actual);
+const MATCH_FT = 5;
+// change since the nearest shot (within 5 ft) in an older set: + = ground came up (fill placed), − = ground went down (cut)
+function changeVs(s, setId){
+  if (!isNum(s.x) || !isNum(s.y)) return null;
+  const lim = MATCH_FT / (proj.planFtPerPx || 0.15);
+  let best = null, bd = Infinity;
+  for (const o of S.shots) {
+    if (o.set !== setId || !isNum(o.x) || !isNum(o.y)) continue;
+    const d = Math.hypot(o.x - s.x, o.y - s.y); if (d < bd) { bd = d; best = o; }
+  }
+  if (!best || bd > lim) return null;
+  const now = groundOf(s), prev = groundOf(best);
+  if (!isNum(now) || !isNum(prev)) return null;
+  const d = now - prev;
+  return { d, prev, old: best, ft: bd * proj.planFtPerPx, txt: (Math.abs(d) < 0.005 ? '±0.00' : (d > 0 ? '▲' : '▼') + Math.abs(d).toFixed(2)) + "' vs " + new Date(best.time).toLocaleDateString([], { month: 'numeric', day: 'numeric' }) };
+}
+function renderViewPill(){
+  const p = $('#viewPill'); if (!p) return;
+  const v = S.view || 'all';
+  p.style.display = v === 'all' ? 'none' : '';
+  p.textContent = (compareSet() ? '⇄ ' : '◷ ') + viewLabel() + '  ✕';
+}
+$('#viewPill').onclick = () => { S.view = 'all'; save(); renderPins(); toast('Showing all shots'); };
+function renderSetCards(){
+  const list = setsList(), cur = currentSet();
+  const curCount = S.shots.filter(s => s.set === cur.id).length;
+  $('#curSetInfo').innerHTML = `<span>Recording to</span><b>${esc(cur.name)}</b><span>Shots in it</span><b>${curCount}</b><span>Saved sets</span><b>${list.length}</b>`;
+  const older = list.filter(x => x.id !== cur.id);
+  const v = S.view || 'all';
+  $('#viewSel').innerHTML = `<option value="all">All shots</option><option value="cur">Current set only – ${esc(cur.name)}</option>` +
+    (older.length ? `<optgroup label="Compare current set to…">${older.map(x => `<option value="cmp:${esc(x.id)}">⇄ vs ${esc(x.name)} (${x.count})</option>`).join('')}</optgroup>` : '') +
+    (list.length ? `<optgroup label="Show one set">${list.map(x => `<option value="set:${esc(x.id)}">${esc(x.name)} (${x.count})</option>`).join('')}</optgroup>` : '');
+  $('#viewSel').value = [...$('#viewSel').options].some(o => o.value === v) ? v : 'all';
+  $('#setList').innerHTML = list.length ? list.map(x => {
+    const age = Math.floor((Date.now() - x.last) / 864e5);
+    return `<div class="setrow" data-id="${esc(x.id)}"><div class="t"><b>${esc(x.name)}${x.id === cur.id ? ' · current' : ''}</b>
+      <span>${x.count} shots${x.gps ? ` (${x.gps} GPS)` : ''} · ${new Date(x.first).toLocaleDateString()}${dayKey(x.first) !== dayKey(x.last) ? '–' + new Date(x.last).toLocaleDateString() : ''}${age ? ` · ${age} d ago` : ''}</span></div>
+      <button class="btn ghost sm" data-act="csv">CSV</button><button class="btn danger sm" data-act="del">Delete</button></div>`;
+  }).join('') : '<div class="muted" style="padding:8px 0">No shots yet.</div>';
+}
+$('#viewSel').onchange = e => {
+  S.view = e.target.value; save(); renderLog(); renderPins();
+  toast(compareSet() ? 'Plan shows the change since ' + setName(compareSet()) : viewLabel());
+};
+$('#newSet').onclick = () => {
+  const name = prompt('Name for the new set (new shots go here):', dayName(Date.now()) + ' – ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
+  if (name === null) return;
+  S.curSet = { id: 's-' + Date.now().toString(36), name: name.trim() || dayName(Date.now()), day: dayKey(Date.now()) };
+  save(); renderLog(); toast('New set started – ' + S.curSet.name);
+};
+$('#renameSet').onclick = () => {
+  const cur = currentSet(), name = prompt('Rename the current set:', cur.name);
+  if (!name || !name.trim()) return;
+  cur.name = name.trim(); for (const s of S.shots) if (s.set === cur.id) s.setName = cur.name;
+  save(); renderLog(); renderPins(); toast('Renamed');
+};
+function deleteSets(ids, label){
+  const n = S.shots.filter(s => ids.includes(s.set)).length;
+  if (!n) return toast('Nothing to delete');
+  if (!confirm(`Delete ${label} – ${n} shot${n === 1 ? '' : 's'}?${window.cloud?.user ? '\n\nThis removes them from EVERY synced device.' : ''}\n\nTip: export the CSV first if you might need them.`)) return;
+  S.shots = S.shots.filter(s => !ids.includes(s.set));
+  if (ids.includes((S.view || '').replace(/^(set|cmp):/, ''))) S.view = 'all';
+  save(); renderLog(); renderPins(); toast(`Deleted ${n} shots`);
+}
+$('#setList').onclick = e => {
+  const b = e.target.closest('button'), row = e.target.closest('.setrow'); if (!b || !row) return;
+  const id = row.dataset.id, x = setsList().find(z => z.id === id); if (!x) return;
+  if (b.dataset.act === 'csv') shareFile(new Blob([csv(S.shots.filter(s => s.set === id))], { type: 'text/csv' }), `${proj.id}-${slugify(x.name)}.csv`);
+  else deleteSets([id], `set "${x.name}"`);
+};
+$('#bulkDel').onclick = () => {
+  const days = +$('#ageSel').value, cut = Date.now() - days * 864e5, cur = currentSet().id;
+  const ids = setsList().filter(x => x.last < cut && x.id !== cur).map(x => x.id);
+  if (!ids.length) return toast(`No sets older than ${days} days`);
+  deleteSets(ids, `${ids.length} set${ids.length === 1 ? '' : 's'} older than ${days} days`);
+};
+
 /* ---------- log ---------- */
 function renderLog(){
-  const rows = [...S.shots].reverse().map(s => {
-    const r = shotResult(s);
+  ensureSets();
+  const shots = visibleShots(), cmp = compareSet(), multiDay = new Set(shots.map(s => dayKey(s.time))).size > 1;
+  $('#logHead').innerHTML = `<tr><th>#</th><th>${multiDay ? 'When' : 'Time'}</th><th>Point</th><th>Target</th><th>Rod</th><th>Result</th>${cmp ? '<th>Change</th>' : ''}</tr>`;
+  const rows = [...shots].reverse().map(s => {
+    const r = shotResult(s), d = cmp ? changeVs(s, cmp) : null;
     const c = r.cls === 'cut' ? 'c' : r.cls === 'fill' ? 'f' : 'k';
-    return `<tr><td>${s.n}</td><td>${new Date(s.time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</td>
-      <td>${esc(s.name || '')}</td><td>${f2(r.target)}</td><td>${s.src === 'gps' ? 'GPS ' + f2(s.actual) : f2(s.rod)}</td><td class="${c}">${resultText(r)}</td></tr>`;
+    const t = new Date(s.time), when = (multiDay ? t.toLocaleDateString([], { month: 'numeric', day: 'numeric' }) + ' ' : '') + t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return `<tr><td>${s.n}</td><td>${when}</td>
+      <td>${esc(s.name || '')}</td><td>${f2(r.target)}</td><td>${s.src === 'gps' ? 'GPS ' + f2(s.actual) : f2(s.rod)}</td><td class="${c}">${resultText(r)}</td>${cmp ? `<td class="d">${d ? d.txt : '—'}</td>` : ''}</tr>`;
   });
-  $('#logBody').innerHTML = rows.join('') || '<tr><td colspan="6" class="muted">No shots yet.</td></tr>';
-  const cut = S.shots.filter(s => shotResult(s).cls === 'cut').length;
-  const fill = S.shots.filter(s => shotResult(s).cls === 'fill').length;
-  $('#logSummary').textContent = `${S.shots.length} shots · ${cut} cut · ${fill} fill · ${S.shots.length - cut - fill} on grade (±${S.tol.toFixed(2)}')`;
+  $('#logBody').innerHTML = rows.join('') || `<tr><td colspan="${cmp ? 7 : 6}" class="muted">No shots ${S.view === 'all' ? 'yet' : 'in this view'}.</td></tr>`;
+  const cut = shots.filter(s => shotResult(s).cls === 'cut').length;
+  const fill = shots.filter(s => shotResult(s).cls === 'fill').length;
+  const matched = cmp ? shots.filter(s => changeVs(s, cmp)).length : 0;
+  $('#logSummary').textContent = `${viewLabel()} · ${shots.length} shots · ${cut} cut · ${fill} fill · ${shots.length - cut - fill} on grade (±${S.tol.toFixed(2)}')` + (cmp ? ` · ${matched} matched to ${setName(cmp)}` : '');
+  renderSetCards();
 }
 function csv(){
-  const head = ['Shot', 'Date', 'Time', 'Method', 'Point', 'Plan Elev', 'Offset (in)', 'Target Dirt', 'Laser HI', 'Rod', 'Actual Dirt', 'Cut(+)/Fill(-) ft', 'Result', 'Plan X', 'Plan Y', 'Lat', 'Lon', 'GPS H Acc (ft)', 'GPS Fix', 'Readings Avg', 'Spread (ft)'];
+  const shots = arguments[0] || visibleShots(), cmp = arguments[0] ? null : compareSet();
+  const head = ['Shot', 'Set', 'Date', 'Time', 'Method', 'Point', 'Plan Elev', 'Offset (in)', 'Target Dirt', 'Laser HI', 'Rod', 'Actual Dirt', 'Cut(+)/Fill(-) ft', 'Result', 'Plan X', 'Plan Y', 'Lat', 'Lon', 'GPS H Acc (ft)', 'GPS Fix', 'Readings Avg', 'Spread (ft)'].concat(cmp ? ['Compared To', 'Prev Ground', 'Change (ft)', 'Prev Shot #'] : []);
   const lines = [head.join(',')];
-  for (const s of S.shots) {
-    const r = shotResult(s), d = new Date(s.time);
-    lines.push([s.n, d.toLocaleDateString(), d.toLocaleTimeString(), s.src === 'gps' ? 'GPS' : 'Laser', `"${(s.name || '').replace(/"/g, '""')}"`, f2(s.elev), s.offset || 0,
+  for (const s of shots) {
+    const r = shotResult(s), d = new Date(s.time), ch = cmp ? changeVs(s, cmp) : null;
+    lines.push([s.n, `"${(s.setName || '').replace(/"/g, '""')}"`, d.toLocaleDateString(), d.toLocaleTimeString(), s.src === 'gps' ? 'GPS' : 'Laser', `"${(s.name || '').replace(/"/g, '""')}"`, f2(s.elev), s.offset || 0,
       f2(r.target), s.src === 'gps' ? '' : f2(r.hi), s.src === 'gps' ? '' : f2(s.rod), f2(r.actual), r.diff.toFixed(3), resultText(r),
       isNum(s.x) ? s.x : '', isNum(s.y) ? s.y : '', isNum(s.lat) ? s.lat.toFixed(8) : '', isNum(s.lon) ? s.lon.toFixed(8) : '',
       isNum(s.hacc) ? (s.hacc / 0.3048).toFixed(2) : '', s.src === 'gps' ? ({ rtk: 'Fixed', float: 'Float', gps: 'No RTK' }[s.quality] || '') : '',
-      s.n_avg || '', isNum(s.spread) ? s.spread.toFixed(3) : ''].join(','));
+      s.n_avg || '', isNum(s.spread) ? s.spread.toFixed(3) : ''].concat(cmp ? [`"${setName(cmp).replace(/"/g, '""')}"`, ch ? f2(ch.prev) : '', ch ? ch.d.toFixed(3) : '', ch ? ch.old.n : ''] : []).join(','));
   }
   return lines.join('\n');
 }
@@ -846,9 +1016,9 @@ async function shareFile(blob, name){
   document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
 const stamp = () => new Date().toISOString().slice(0, 10);
-$('#shareCsv').onclick = () => S.shots.length ? shareFile(new Blob([csv()], { type: 'text/csv' }), `${proj.id}-shots-${stamp()}.csv`) : toast('No shots yet');
+$('#shareCsv').onclick = () => visibleShots().length ? shareFile(new Blob([csv()], { type: 'text/csv' }), `${proj.id}-${S.view === 'all' ? 'shots' : slugify(viewLabel())}-${stamp()}.csv`) : toast('No shots in this view');
 $('#sharePlan').onclick = () => {
-  if (!S.shots.length && !S.points.length) return toast('Nothing marked on the plan yet');
+  if (!visibleShots().length && !S.points.length) return toast('Nothing marked on the plan yet');
   toast('Building image…');
   const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
   const g = c.getContext('2d'); g.drawImage(img, 0, 0);
@@ -864,13 +1034,15 @@ $('#sharePlan').onclick = () => {
     g.save(); g.translate(p.x, p.y); g.rotate(Math.PI / 4); g.fillStyle = '#f59e0b'; g.strokeStyle = '#fff'; g.lineWidth = R / 4;
     g.fillRect(-R / 1.4, -R / 1.4, R * 1.4, R * 1.4); g.strokeRect(-R / 1.4, -R / 1.4, R * 1.4, R * 1.4); g.restore();
   }
-  for (const s of S.shots) {
+  const cmpP = compareSet();
+  for (const s of visibleShots()) {
     if (!isNum(s.x) || !isNum(s.y)) continue;
-    const r = shotResult(s);
+    const r = shotResult(s), dP = cmpP ? changeVs(s, cmpP) : null;
+    if (dP) label(dP.txt, s.x, s.y + R * 3.5, '#111827');
     g.beginPath(); g.arc(s.x, s.y, R, 0, Math.PI * 2); g.fillStyle = colors[r.cls]; g.fill(); g.lineWidth = R / 4; g.strokeStyle = '#fff'; g.stroke();
     label(`#${s.n} ${resultText(r)}`, s.x, s.y + R * 1.3, colors[r.cls]);
   }
-  label(`${proj.name} · ${new Date().toLocaleString()} · HI ${f2(HI())}`, c.width / 2, R, '#111827');
+  label(`${proj.name} · ${viewLabel()} · ${new Date().toLocaleString()}`, c.width / 2, R, '#111827');
   c.toBlob(b => shareFile(b, `${proj.id}-grade-${stamp()}.jpg`), 'image/jpeg', .85);
 };
 $('#clearLog').onclick = function(){
@@ -1351,7 +1523,7 @@ function finishAvgShot(){
   const shot = { n: S.nextShot++, time: Date.now(), src: 'gps', name: t.name || '', elev: t.elev, offset: t.offset || 0,
     actual: Math.round(g * 1000) / 1000, x: xs.length ? Math.round(avg(xs.map(a => a.x))) : null, y: xs.length ? Math.round(avg(xs.map(a => a.y))) : null,
     lat: avg(sm.map(a => a.lat)), lon: avg(sm.map(a => a.lon)), hacc: avg(sm.map(a => a.acc)), quality: q,
-    n_avg: sm.length, sec_avg: AVG_SEC, spread: Math.round(spread * 1000) / 1000 };
+    n_avg: sm.length, sec_avg: AVG_SEC, spread: Math.round(spread * 1000) / 1000, ...setStamp() };
   S.shots.push(shot); save(); renderPins(); renderGrade(true);
   const warn = q !== 'rtk' ? ' ⚠ not RTK Fixed' : spread > 0.1 ? ' ⚠ readings varied – check plumb, re-shoot' : '';
   toast(`Shot #${shot.n} – ${resultText(shotResult(shot))} · avg of ${sm.length} (±${(spread / 2 * 12).toFixed(1)}")${warn}`);
