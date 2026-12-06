@@ -1,7 +1,7 @@
 // Site Grade – Survey / As-built mode (v1.7.0)
 // Shoot coded RTK points on a site with no plan, see them on USGS imagery, sync with Firebase,
 // export to Civil 3D (PNEZD), AutoCAD (DXF) and Google Earth (KML).
-const VERSION = '1.8.1';
+const VERSION = '1.8.2';
 const $ = s => document.querySelector(s);
 const FT = 3.28083989501;
 const isNum = v => typeof v === 'number' && isFinite(v);
@@ -52,22 +52,26 @@ const saveSites = () => store.set('sv:sites', sites);
 
 /* ---------- map ---------- */
 const map = L.map('map', { zoomControl: false, maxZoom: 22, attributionControl: true }).setView([33.75, -84.39], 11);
+// v1.8.2: SAT = Esri World Imagery (sub-meter, real tiles to zoom 19). USGS only has tiles to zoom 16,
+// which is why it looked blurry at site scale; it stays as a second option.
 const layers = {
-  SAT: L.tileLayer('https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}',
+  SAT: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    { maxNativeZoom: 19, maxZoom: 22, attribution: 'Imagery © Esri, Maxar, Earthstar Geographics' }),
+  USGS: L.tileLayer('https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}',
     { maxNativeZoom: 16, maxZoom: 22, attribution: 'Imagery: USGS The National Map' }),
   STREET: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
     { maxNativeZoom: 19, maxZoom: 22, attribution: '© OpenStreetMap contributors' }),
   NONE: null
 };
-let layerName = store.get('sv:layer', 'SAT');
+let layerName = store.get('sv:layer', 'SAT'); if (!(layerName in layers)) layerName = 'SAT';
 function setLayer(n){
   Object.values(layers).forEach(l => l && map.hasLayer(l) && map.removeLayer(l));
   layerName = n; store.set('sv:layer', n);
   if (layers[n]) layers[n].addTo(map);
-  $('#layerBtn').innerHTML = '<small>MAP</small>' + ({ SAT: 'SAT', STREET: 'ST', NONE: 'OFF' }[n]);
+  $('#layerBtn').innerHTML = '<small>MAP</small>' + ({ SAT: 'SAT', USGS: 'USGS', STREET: 'ST', NONE: 'OFF' }[n]);
 }
 setLayer(layerName);
-$('#layerBtn').onclick = () => setLayer({ SAT: 'STREET', STREET: 'NONE', NONE: 'SAT' }[layerName]);
+$('#layerBtn').onclick = () => setLayer({ SAT: 'USGS', USGS: 'STREET', STREET: 'NONE', NONE: 'SAT' }[layerName]);
 const ptLayer = L.layerGroup().addTo(map), lineLayer = L.layerGroup().addTo(map);
 const zoomLabels = () => map.getContainer().classList.toggle('far', map.getZoom() < 19);
 map.on('zoomend', zoomLabels); zoomLabels();
@@ -93,15 +97,31 @@ function onPos(p){
     gps.marker = L.marker(ll, { icon: L.divIcon({ className: '', html: '<div class="me"></div>', iconSize: [18, 18], iconAnchor: [9, 9] }), interactive: false, zIndexOffset: 1000 }).addTo(map);
     gps.circle = L.circle(ll, { radius: c.accuracy, color: '#3b82f6', weight: 1, fillOpacity: .12, interactive: false }).addTo(map);
   } else { gps.marker.setLatLng(ll); gps.circle.setLatLng(ll).setRadius(c.accuracy); }
-  if (gps.first && !(D && D.pts.length)) { map.setView(ll, 19); gps.first = false; }
+  if (gps.first && (!(D && D.pts.length) || nearSite())) { map.setView(ll, 19); gps.first = false; setFollow(true); }
   else if (gps.follow) map.panTo(ll, { animate: false });
+  else if ($('#recenter').style.display !== 'block') $('#recenter').style.display = 'block';
   renderPanel();
 }
-$('#followBtn').onclick = () => {
-  gps.follow = !gps.follow; $('#followBtn').classList.toggle('on', gps.follow);
-  if (gps.follow && gps.fix) map.panTo([gps.fix.lat, gps.fix.lon]);
-};
-map.on('dragstart', () => { if (gps.follow) { gps.follow = false; $('#followBtn').classList.remove('on'); } });
+// v1.8.2: follow keeps you centred – pinch-zoom zooms around you instead of cancelling follow.
+// Dragging the map pauses follow; tap Re-center (or leave the map alone 15 s) and it follows again.
+let resumeT = null;
+function setFollow(on){
+  gps.follow = on; clearTimeout(resumeT);
+  $('#followBtn').classList.toggle('on', on);
+  map.options.touchZoom = map.options.scrollWheelZoom = on ? 'center' : true;
+  $('#recenter').style.display = !on && gps.fix ? 'block' : 'none';
+  if (on && gps.fix) map.panTo([gps.fix.lat, gps.fix.lon]);
+}
+function pauseFollow(){
+  if (gps.follow) setFollow(false);
+  clearTimeout(resumeT); if (gps.fix) resumeT = setTimeout(() => setFollow(true), 15000);
+}
+$('#followBtn').onclick = () => setFollow(!gps.follow);
+$('#recenter').onclick = () => setFollow(true);
+map.on('dragstart', pauseFollow);
+map.on('drag', () => { clearTimeout(resumeT); });
+map.on('dragend', () => { if (!gps.follow && gps.fix) resumeT = setTimeout(() => setFollow(true), 15000); });
+const nearSite = () => gps.fix && D && D.pts.length && L.latLngBounds(D.pts.map(p => [p.lat, p.lon])).pad(2).contains([gps.fix.lat, gps.fix.lon]);
 
 const elevOf = f => (f && isNum(f.alt)) ? f.alt * FT + (cal ? cal.offsetFt : 0) : NaN;
 function renderPanel(){
@@ -187,7 +207,7 @@ function renderPoints(){
   $('#siteSub').textContent = `${D.pts.length} point${D.pts.length === 1 ? '' : 's'} · ${site.zone === 'E' ? 'GA East' : 'GA West'}${cal ? ' · BM ' + cal.bmName : ''}`;
 }
 $('#fitBtn').onclick = () => {
-  if (D && D.pts.length) { map.fitBounds(L.latLngBounds(D.pts.map(p => [p.lat, p.lon])).pad(.2), { maxZoom: 20 }); gps.follow = false; $('#followBtn').classList.remove('on'); }
+  if (D && D.pts.length) { map.fitBounds(L.latLngBounds(D.pts.map(p => [p.lat, p.lon])).pad(.2), { maxZoom: 20 }); pauseFollow(); }
   else if (gps.fix) map.setView([gps.fix.lat, gps.fix.lon], 19);
 };
 
@@ -235,7 +255,8 @@ function openSite(id){
   $('#siteName').textContent = site.name;
   measure = null; $('#measure').style.display = 'none'; $('#measBtn').classList.remove('on');
   renderPoints(); renderCodes(); renderPanel();
-  if (D.pts.length) { map.fitBounds(L.latLngBounds(D.pts.map(p => [p.lat, p.lon])).pad(.2), { maxZoom: 20 }); gps.follow = false; $('#followBtn').classList.remove('on'); gps.first = false; }
+  if (D.pts.length && nearSite()) { map.setView([gps.fix.lat, gps.fix.lon], Math.max(map.getZoom(), 19)); setFollow(true); gps.first = false; }
+  else if (D.pts.length) { map.fitBounds(L.latLngBounds(D.pts.map(p => [p.lat, p.lon])).pad(.2), { maxZoom: 20 }); setFollow(false); gps.first = false; }
   Cloud.openSite(id);
 }
 
@@ -316,7 +337,7 @@ $('#listOpen').onclick = () => {
 };
 $('#listBody').onclick = e => {
   const tr = e.target.closest('tr'); if (!tr) return; const p = D.pts.find(x => x.id === tr.dataset.id); if (!p) return;
-  closeSheets(); gps.follow = false; $('#followBtn').classList.remove('on'); map.setView([p.lat, p.lon], 21); setTimeout(() => openPoint(p), 300);
+  closeSheets(); pauseFollow(); map.setView([p.lat, p.lon], 21); setTimeout(() => openPoint(p), 300);
 };
 
 /* ---------- export ---------- */

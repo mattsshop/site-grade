@@ -28,6 +28,7 @@
   .leaflet-container{font:inherit}
   .tools{position:absolute;right:10px;top:10px;z-index:500;display:flex;flex-direction:column;gap:8px}
   .fab{width:46px;height:46px;border-radius:12px;border:1px solid var(--line);background:rgba(27,36,46,.92);color:var(--text);font-size:20px;font-weight:800}
+  #recenter{display:none;position:absolute;left:50%;top:10px;transform:translateX(-50%);z-index:1000;background:#2563eb;color:#fff;border:0;border-radius:20px;padding:9px 16px;font-weight:700;font-size:14px;box-shadow:0 2px 8px rgba(0,0,0,.4)}
   .fab.on{background:var(--accent);color:#111}
   .fab small{font-size:11px;display:block;font-weight:700}
   /* bottom panel */
@@ -87,6 +88,7 @@
 <main>
   <div id="map"></div>
   <div id="measure"></div>
+  <button id="recenter" type="button">◎ Re-center on me</button>
   <div class="tools">
     <button class="fab on" id="followBtn" title="Follow my position">◎</button>
     <button class="fab" id="layerBtn" title="Map layer"><small>MAP</small>SAT</button>

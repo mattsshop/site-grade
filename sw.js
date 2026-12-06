@@ -1,6 +1,6 @@
 // Site Grade service worker – lets the app open with no cell signal.
 // Bump CACHE when releasing a new version so phones pick up the update.
-const CACHE = 'site-grade-v1.8.1';
+const CACHE = 'site-grade-v1.8.2';
 const TILES = 'sg-tiles'; // v1.7: map tiles you've viewed, kept across versions for offline use
 const SHELL = [
   './',
@@ -53,7 +53,7 @@ self.addEventListener('fetch', e => {
     return;
   }
   // v1.7: map tiles (USGS imagery, OpenStreetMap) – network first, fall back to tiles seen before
-  if (url.host === 'basemap.nationalmap.gov' || url.host === 'tile.openstreetmap.org') {
+  if (url.host === 'basemap.nationalmap.gov' || url.host === 'server.arcgisonline.com' || url.host === 'tile.openstreetmap.org') {
     e.respondWith(fetch(req).then(res => {
       if (res.ok || res.type === 'opaque') { const copy = res.clone(); caches.open(TILES).then(c => c.put(req, copy)); }
       return res;

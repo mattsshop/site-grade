@@ -6,7 +6,7 @@ service cloud.firestore {
     function allowed() {
       return request.auth != null && (
         request.auth.token.email in [
-          'YOUR-GOOGLE-EMAIL@gmail.com'          // ← put Matt's Google sign-in email here; add supers the same way
+          'matt@mattsshop.com'          // add supers the same way: 'name@gmail.com',
         ]
         || request.auth.token.email.matches('.*@perimeterconstructiongroup[.]com$')
       );

@@ -61,6 +61,7 @@
   #gpsDot{position:absolute;width:20px;height:20px;border-radius:50%;background:#2563eb;border:3px solid #fff;box-shadow:0 0 0 2px rgba(37,99,235,.4),0 1px 6px rgba(0,0,0,.5);
     transform:translate(-50%,-50%) scale(var(--inv,1));pointer-events:none;display:none}
   .fab.gps-on{background:#2563eb}
+  #recenter{display:none;position:absolute;left:50%;top:64px;transform:translateX(-50%);z-index:30;background:#2563eb;color:#fff;border:0;border-radius:20px;padding:9px 16px;font-weight:700;font-size:14px;box-shadow:0 2px 8px rgba(0,0,0,.4)}
   .fab.gps-follow{background:#2563eb;box-shadow:0 0 0 3px #93c5fd}
   .fab.spots-btn{font-size:20px;color:#f59e0b}
   .fab.spots-btn.off{color:#64748b;text-decoration:line-through}
@@ -177,6 +178,7 @@
   <!-- PLAN -->
   <section class="view active" id="planView">
     <div id="stage"><img id="planImg" alt="Site plan"><img id="cadImg" alt="" style="position:absolute;left:0;top:0;display:none"><div id="pins"></div><div id="gpsAcc"></div><div id="gpsDot"></div></div>
+    <button id="recenter" type="button">◎ Re-center on me</button>
     <button id="viewPill"></button>
     <div class="plan-tools">
       <div class="seg" id="modeSeg">
@@ -426,7 +428,7 @@
 <div class="toast" id="toast"></div>
 
 <script>
-const VERSION = '1.8.1';
+const VERSION = '1.8.2';
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 
@@ -532,7 +534,8 @@ function fit(){
 function zoomAt(cx, cy, factor){
   const ns = Math.min(view.max, Math.max(view.min, view.s * factor));
   const k = ns / view.s;
-  view.x = cx - (cx - view.x) * k; view.y = cy - (cy - view.y) * k; view.s = ns; apply();
+  view.x = cx - (cx - view.x) * k; view.y = cy - (cy - view.y) * k; view.s = ns;
+  if (gps.follow && gps.plan) centerOn(gps.plan.x, gps.plan.y); else apply();
 }
 $('#zoomIn').onclick = () => zoomAt(planView.clientWidth / 2, planView.clientHeight / 2, 1.6);
 $('#zoomOut').onclick = () => zoomAt(planView.clientWidth / 2, planView.clientHeight / 2, 1 / 1.6);
@@ -544,7 +547,7 @@ planView.addEventListener('wheel', e => {
 
 const ptrs = new Map(); let gesture = null;
 planView.addEventListener('pointerdown', e => {
-  if (e.target.closest('.plan-tools, .warn-banner, #gradePanel')) return;
+  if (e.target.closest('.plan-tools, .warn-banner, #gradePanel, #recenter')) return;
   planView.setPointerCapture(e.pointerId);
   ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (ptrs.size === 1) gesture = { tap: true, t: Date.now(), sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY };
@@ -560,12 +563,12 @@ planView.addEventListener('pointermove', e => {
   const r = planView.getBoundingClientRect();
   if (ptrs.size >= 2 && gesture.pinch) {
     const p = pinchState();
-    view.x += p.cx - gesture.pinch.cx; view.y += p.cy - gesture.pinch.cy;
+    if (!gps.follow) { view.x += p.cx - gesture.pinch.cx; view.y += p.cy - gesture.pinch.cy; }
     zoomAt(p.cx - r.left, p.cy - r.top, p.d / gesture.pinch.d);
-    gesture.pinch = p; stopFollow();
+    gesture.pinch = p; touchedMap();
   } else if (ptrs.size === 1) {
     if (Math.hypot(e.clientX - gesture.sx, e.clientY - gesture.sy) > 8) gesture.tap = false;
-    if (!gesture.tap) { view.x += e.clientX - gesture.lx; view.y += e.clientY - gesture.ly; apply(); stopFollow(); }
+    if (!gesture.tap) { view.x += e.clientX - gesture.lx; view.y += e.clientY - gesture.ly; apply(); stopFollow(); touchedMap(); }
     gesture.lx = e.clientX; gesture.ly = e.clientY;
   }
 });
@@ -1206,7 +1209,7 @@ const avg = a => a.reduce((x, y) => x + y, 0) / a.length;
 function autoGps(){
   if (gps.on || gps.userOff || ((!gps.fit || !gps.fit.n) && !S.gElev)) return;
   if (!startGps()) return;
-  gps.on = true; gps.follow = false; gps.centeredOnce = false;
+  gps.on = true; gps.follow = true; gps.centeredOnce = false;
   updateGpsBtn();
 }
 function geoToPlan(lat, lon){
@@ -1290,12 +1293,25 @@ function updateGpsDot(){
 function centerOn(x, y){
   view.x = planView.clientWidth / 2 - x * view.s; view.y = planView.clientHeight / 2 - y * view.s; apply();
 }
-function stopFollow(){ if (gps.follow) { gps.follow = false; updateGpsBtn(); } }
+// v1.8.2: dragging the plan pauses follow; tap Re-center or leave it alone 15 s and it follows again
+let resumeT = null, pausedFollow = false;
+function stopFollow(){ if (gps.follow) { gps.follow = false; pausedFollow = true; updateGpsBtn(); } }
+function touchedMap(){
+  clearTimeout(resumeT);
+  if (pausedFollow) resumeT = setTimeout(resumeFollow, 15000);
+}
+function resumeFollow(){
+  clearTimeout(resumeT); pausedFollow = false;
+  if (!gps.on) return updateGpsBtn();
+  gps.follow = true; if (gps.plan) centerOn(gps.plan.x, gps.plan.y); updateGpsBtn();
+}
 function updateGpsBtn(){
   const b = $('#gpsBtn');
   b.classList.toggle('gps-on', gps.on && !gps.follow); b.classList.toggle('gps-follow', gps.on && gps.follow);
   $('#shotHere').style.display = gps.on && gps.fit ? 'block' : 'none';
+  $('#recenter').style.display = gps.on && gps.fit && !gps.follow ? 'block' : 'none';
 }
+$('#recenter').onclick = e => { e.stopPropagation(); resumeFollow(); };
 $('#gpsBtn').onclick = () => {
   if (!gps.on) {
     gps.userOff = false;
@@ -1304,7 +1320,7 @@ $('#gpsBtn').onclick = () => {
     if (!gps.fit) toast('GPS on – elevation works now. For the dot on the plan, capture 2+ corners in 📍 Cal');
     if (view.s < 0.35) { const cx = planView.clientWidth / 2, cy = planView.clientHeight / 2; zoomAt(cx, cy, 0.5 / view.s); }
     toast('GPS on – following you');
-  } else if (!gps.follow) { gps.follow = true; if (gps.plan) centerOn(gps.plan.x, gps.plan.y); }
+  } else if (!gps.follow) { resumeFollow(); }
   else { gps.userOff = true; stopGps(); toast('GPS off – tap 📍 to turn back on'); return; }
   updateGpsDot(); updateGpsBtn(); updateHint();
 };
