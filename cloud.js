@@ -117,20 +117,22 @@ async function push(){
       if (!it.id) { it.id = newId(c); idsAdded = true; }
       ids.add(it.id);
       const d = clean(it), hs = stable(d);
-      if (known[c][it.id] !== hs) { ops.push(['set', fs.doc(db, 'projects', pid, c, it.id), { ...d, _by: who(), _t: fs.serverTimestamp() }]); known[c][it.id] = hs; }
+      if (known[c][it.id] !== hs) { ops.push(['set', fs.doc(db, 'projects', pid, c, it.id), { ...d, _by: who(), _t: fs.serverTimestamp() }, ((c, id) => () => { delete known[c][id]; })(c, it.id)]); known[c][it.id] = hs; }
     }
     for (const id of Object.keys(known[c])) if (!ids.has(id)) { ops.push(['del', fs.doc(db, 'projects', pid, c, id)]); delete known[c][id]; }
   }
   const g = clean(S.geo || []), gh = stable(g);
-  if (known.geo !== gh) { ops.push(['set', fs.doc(db, 'projects', pid, 'meta', 'geo'), { list: g, _by: who(), _t: fs.serverTimestamp() }]); known.geo = gh; }
+  if (known.geo !== gh) { ops.push(['set', fs.doc(db, 'projects', pid, 'meta', 'geo'), { list: g, _by: who(), _t: fs.serverTimestamp() }, () => { known.geo = ''; }]); known.geo = gh; }
   if (idsAdded) saveLocal();
   saveKnown();
   if (!ops.length) return;
   try {
     for (let i = 0; i < ops.length; i += 400) {
       const b = fs.writeBatch(db);
-      for (const [t, ref, data] of ops.slice(i, i + 400)) t === 'set' ? b.set(ref, data) : b.delete(ref);
-      b.commit().then(() => { C.lastSync = Date.now(); C.err = ''; render(); }).catch(setErr); // resolves when the server has it; queued offline
+      const part = ops.slice(i, i + 400);
+      for (const [t, ref, data] of part) t === 'set' ? b.set(ref, data) : b.delete(ref);
+      // v1.8.3: if the server rejects the write (e.g. rules), forget it was sent so it goes again next time
+      b.commit().then(() => { C.lastSync = Date.now(); C.err = ''; render(); }).catch(e => { if (proj && proj.id === pid) { part.forEach(o => o[3] && o[3]()); saveKnown(); } setErr(e); }); // resolves when the server has it; queued offline
     }
   } catch (e) { setErr(e); }
 }

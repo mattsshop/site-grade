@@ -1,7 +1,7 @@
 // Site Grade – Survey / As-built mode (v1.7.0)
 // Shoot coded RTK points on a site with no plan, see them on USGS imagery, sync with Firebase,
 // export to Civil 3D (PNEZD), AutoCAD (DXF) and Google Earth (KML).
-const VERSION = '1.8.2';
+const VERSION = '1.8.3';
 const $ = s => document.querySelector(s);
 const FT = 3.28083989501;
 const isNum = v => typeof v === 'number' && isFinite(v);
@@ -454,7 +454,8 @@ const Cloud = (() => {
     for (let i = 0; i < ops.length; i += 400) {
       const b = fs.writeBatch(db);
       for (const [t, ref, data] of ops.slice(i, i + 400)) t === 'set' ? b.set(ref, data) : b.delete(ref);
-      b.commit().then(() => { err = ''; render(); }).catch(setErr);
+      // v1.8.3: if the server rejects the write (e.g. rules), forget it was sent so the whole site goes again next time
+      b.commit().then(() => { err = ''; render(); }).catch(e => { if (s) store.set(kKey(id), { pts: {}, meta: '' }); setErr(e); });
     }
   }
   function onSites(snap){
@@ -491,6 +492,8 @@ const Cloud = (() => {
   function attach(){
     if (unsubSites) unsubSites();
     unsubSites = fs.onSnapshot(fs.collection(db, 'sites'), onSites, setErr);
+    // v1.8.3: one-time full re-send – sites made before the rules allowed it were marked sent but never reached the cloud
+    if (!store.get('sv:resync183', false)) { for (const s of sites) store.set(kKey(s.id), { pts: {}, meta: '' }); store.set('sv:resync183', true); }
     for (const s of sites) pushSite(s.id); // first sign-in: upload what's on this device
     if (site) openSiteListen(site.id);
   }
