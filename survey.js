@@ -1,7 +1,7 @@
 // Site Grade – Survey / As-built mode (v1.7.0)
 // Shoot coded RTK points on a site with no plan, see them on USGS imagery, sync with Firebase,
 // export to Civil 3D (PNEZD), AutoCAD (DXF) and Google Earth (KML).
-const VERSION = '1.8.3';
+const VERSION = '1.9.0';
 const $ = s => document.querySelector(s);
 const FT = 3.28083989501;
 const isNum = v => typeof v === 'number' && isFinite(v);
@@ -37,7 +37,9 @@ const CODES = [
   { c: 'EP', n: 'Edge of pavement', col: '#e5e7eb', line: 1 }, { c: 'SW', n: 'Sidewalk edge', col: '#cbd5e1', line: 1 }, { c: 'DITCH', n: 'Ditch / swale', col: '#38bdf8', line: 1 },
   { c: 'FFE', n: 'Finished floor / slab', col: '#f472b6' }, { c: 'MH', n: 'Manhole / structure', col: '#c084fc' }, { c: 'INV', n: 'Pipe invert', col: '#818cf8' },
   { c: 'BM', n: 'Benchmark', col: '#facc15' }, { c: 'PP', n: 'Power pole', col: '#ef4444' }, { c: 'TREE', n: 'Tree', col: '#22c55e' },
-  { c: 'FENCE', n: 'Fence', col: '#a8a29e', line: 1 }, { c: 'PT', n: 'Other point', col: '#ffffff' }
+  { c: 'FENCE', n: 'Fence', col: '#a8a29e', line: 1 }, { c: 'PT', n: 'Other point', col: '#ffffff' },
+  // v1.9.0: drone ground control – 30 s average, auto-labelled GCP-1, GCP-2… (a note overrides the label, e.g. the number painted on the target)
+  { c: 'GCP', n: 'Drone ground control point (30 s)', col: '#ff3df5', avg: 30, gcp: 1 }, { c: 'CHK', n: 'Drone check point (30 s)', col: '#22d3ee', avg: 30, gcp: 1 }
 ];
 const CODE = Object.fromEntries(CODES.map(x => [x.c, x]));
 let curCode = store.get('sv:code', 'GRD');
@@ -149,14 +151,18 @@ $('#lineBtn').onclick = () => {
 /* ---------- shooting (5 s average, Fixed guard) ---------- */
 const AVG_SEC = 5;
 const shot = { active: false };
+const gcpLabel = p => (p.note || '').trim() || p.label || `${p.code}-${p.n}`;
+function nextLabel(code){ let n = 0; for (const p of D.pts) if (p.code === code) { const m = /-(\d+)$/.exec(p.label || ''); n = Math.max(n, m ? +m[1] : 0); } return `${code}-${n + 1}`; }
 $('#shootBtn').onclick = () => {
   if (!site) return openSheet('sitesSheet');
   if (shot.active) return;
   const f = gps.fix;
   if (!f || Date.now() - f.t > 5000) return toast('No GPS position yet');
   const q = quality();
-  if (q !== 'rtk' && !confirm(`Rover is not RTK Fixed (${q === 'float' ? 'FLOAT' : 'no RTK'}). Point may be off by tenths or feet.\n\nShoot anyway?`)) return;
-  collect(AVG_SEC, $('#shootBtn'), 'Hold still…', (sm, worst) => {
+  const gc = CODE[curCode].gcp;
+  if (q !== 'rtk' && !confirm(gc ? `Rover is not RTK Fixed. A ground control point that is not Fixed will pull the whole drone model off.\n\nShoot anyway?`
+    : `Rover is not RTK Fixed (${q === 'float' ? 'FLOAT' : 'no RTK'}). Point may be off by tenths or feet.\n\nShoot anyway?`)) return;
+  collect(CODE[curCode].avg || AVG_SEC, $('#shootBtn'), gc ? 'Level the pole on the target center…' : 'Hold still…', (sm, worst) => {
     if (!sm.length) return toast('No GPS readings – try again');
     const lat = avg(sm.map(s => s.lat)), lon = avg(sm.map(s => s.lon)), sp = tmGA(lat, lon, site.zone);
     const alts = sm.filter(s => isNum(s.alt)).map(s => s.alt);
@@ -167,8 +173,9 @@ $('#shootBtn').onclick = () => {
       time: Date.now(), lat, lon, E: +sp.E.toFixed(3), N: +sp.N.toFixed(3), zone: site.zone,
       elev: isNum(el) ? +el.toFixed(3) : null, alt_m: isNum(altM) ? +altM.toFixed(4) : null, calibrated: !!cal, bm: cal ? cal.bmName : null,
       acc_m: +avg(sm.map(s => s.acc)).toFixed(3), quality: worst, n_avg: sm.length, spread_ft: isNum(spread) ? +spread.toFixed(3) : null, by: Cloud.who() };
+    if (gc) p.label = nextLabel(p.code);
     D.pts.push(p); saveData(); renderPoints();
-    toast(`#${p.n} ${p.code} ${isNum(p.elev) ? f2(p.elev) : ''}${worst !== 'rtk' ? ' ⚠ not Fixed' : isNum(spread) && spread > 0.1 ? ' ⚠ readings varied – re-shoot?' : ''}`);
+    toast(`#${p.n} ${p.label || p.code} ${isNum(p.elev) ? f2(p.elev) : ''}${worst !== 'rtk' ? ' ⚠ not Fixed' : isNum(spread) && spread > 0.1 ? ' ⚠ readings varied – re-shoot?' : ''}`);
   });
 };
 const avg = a => a.reduce((s, x) => s + x, 0) / a.length;
@@ -193,8 +200,8 @@ function renderPoints(){
   const groups = {};
   for (const p of D.pts) {
     const c = CODE[p.code] || CODE.PT;
-    const m = L.circleMarker([p.lat, p.lon], { radius: 6, color: '#111', weight: 1.5, fillColor: c.col, fillOpacity: p.quality === 'rtk' ? 1 : .35, dashArray: p.quality === 'rtk' ? null : '2 2' })
-      .bindTooltip(`${p.n} ${p.code}${isNum(p.elev) ? ' ' + f2(p.elev) : ''}`, { permanent: true, direction: 'right', offset: [6, 0], className: 'pt-lbl' })
+    const m = L.circleMarker([p.lat, p.lon], { radius: c.gcp ? 9 : 6, color: c.gcp ? '#fff' : '#111', weight: c.gcp ? 2.5 : 1.5, fillColor: c.col, fillOpacity: p.quality === 'rtk' ? 1 : .35, dashArray: p.quality === 'rtk' ? null : '2 2' })
+      .bindTooltip(`${c.gcp ? esc(gcpLabel(p)) : p.n + ' ' + p.code}${isNum(p.elev) ? ' ' + f2(p.elev) : ''}`, { permanent: true, direction: 'right', offset: [6, 0], className: 'pt-lbl' })
       .on('click', () => measure ? measureTap(p) : openPoint(p));
     m.addTo(ptLayer);
     if (c.line && p.line) (groups[p.code + '#' + p.line] ||= []).push(p);
@@ -303,7 +310,7 @@ let curPt = null;
 $('#ptCode').innerHTML = CODES.map(x => `<option value="${x.c}">${x.c} – ${x.n}</option>`).join('');
 function openPoint(p){
   curPt = p;
-  $('#ptTitle').textContent = `Point #${p.n} – ${p.code}`;
+  $('#ptTitle').textContent = `Point #${p.n} – ${CODE[p.code]?.gcp ? gcpLabel(p) : p.code}`;
   const q = { rtk: 'RTK Fixed', float: 'Float', gps: 'No RTK' }[p.quality] || p.quality;
   $('#ptInfo').innerHTML = `<span>Elevation</span><b>${isNum(p.elev) ? f2(p.elev) + (p.calibrated ? '' : ' (raw GPS)') : '—'}</b>
     <span>Northing</span><b>${p.N.toFixed(2)}</b><span>Easting</span><b>${p.E.toFixed(2)}</b>
@@ -353,11 +360,47 @@ async function shareFile(text, name, type){
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
 }
 const sortedPts = () => D.pts.slice().sort((a, b) => a.n - b.n);
-const desc = p => [p.code + (p.line ? p.line : ''), p.note].filter(Boolean).join(' ').replace(/,/g, ' ');
+const desc = p => CODE[p.code]?.gcp ? gcpLabel(p).replace(/,/g, ' ') : [p.code + (p.line ? p.line : ''), p.note].filter(Boolean).join(' ').replace(/,/g, ' ');
 $('#expOpen').onclick = () => {
   if (!site) return toast('Open a site first');
   $('#expInfo').innerHTML = `${D.pts.length} points · coordinates ${ZONES[site.zone].name} · elevations ${cal ? 'from ' + esc(cal.bmName) + ' = ' + f2(cal.bmElev) : '<b style="color:var(--target)">raw GPS height (not calibrated)</b>'}`;
+  const g = D.pts.filter(p => p.code === 'GCP'), k = D.pts.filter(p => p.code === 'CHK'), bad = [...g, ...k].filter(p => p.quality !== 'rtk').length;
+  $('#gcpInfo').innerHTML = !g.length ? 'No GCP points yet – pick the <b>GCP</b> code and shoot the center of each target.'
+    : `${g.length} GCP${g.length === 1 ? '' : 's'}${k.length ? ` + ${k.length} check point${k.length === 1 ? '' : 's'}` : ''}${g.length < 5 ? ' · <b style="color:var(--target)">use at least 5 GCPs</b>' : ''}${bad ? ` · <b style="color:var(--cut)">${bad} not RTK Fixed</b>` : ''}`
+      + `<br>WebODM / RealityScan coordinate system: <b>EPSG:${site.zone === 'E' ? 2239 : 2240}</b> (${ZONES[site.zone].name})`;
   openSheet('expSheet');
+};
+/* v1.9.0: drone ground control exports */
+const epsg = () => site.zone === 'E' ? 2239 : 2240;
+function gcpPts(code){
+  const a = sortedPts().filter(p => p.code === code);
+  if (!a.length) { toast(`No ${code} points on this site`); return null; }
+  if (a.some(p => !isNum(p.elev))) { toast('Some points have no height – re-shoot them'); return null; }
+  return a;
+}
+$('#expGcpOdm').onclick = () => {
+  const a = gcpPts('GCP'); if (!a) return;
+  const t = ['GCP Label,Northing,Easting,Elevation', ...a.map(p => [gcpLabel(p).replace(/,/g, ' '), p.N.toFixed(3), p.E.toFixed(3), p.elev.toFixed(3)].join(','))].join('\r\n') + '\r\n';
+  shareFile(t, `${slug(site.name)}-GCP-WebODM-EPSG${epsg()}-${stamp()}.csv`, 'text/csv');
+  toast(`In WebODM GCP Interface, load this file and enter EPSG:${epsg()}`, 5000);
+};
+$('#expGcpRs').onclick = () => {
+  const a = gcpPts('GCP'); if (!a) return;
+  const t = ['Name,X,Y,Alt', ...a.map(p => [gcpLabel(p).replace(/,/g, ' '), p.E.toFixed(3), p.N.toFixed(3), p.elev.toFixed(3)].join(','))].join('\r\n') + '\r\n';
+  shareFile(t, `${slug(site.name)}-GCP-RealityScan-EPSG${epsg()}-${stamp()}.csv`, 'text/csv');
+  toast(`RealityScan: Ground Control import, format "Name, X, Y, Alt", ignore first line, EPSG:${epsg()}`, 6000);
+};
+$('#expGcpLL').onclick = () => {
+  const a = gcpPts('GCP'); if (!a) return;
+  if (a.some(p => !isNum(p.alt_m))) return toast('Some points have no GPS height');
+  const t = ['Name,Latitude,Longitude,Ellipsoid Height (m)', ...a.map(p => [gcpLabel(p).replace(/,/g, ' '), p.lat.toFixed(9), p.lon.toFixed(9), p.alt_m.toFixed(3)].join(','))].join('\r\n') + '\r\n';
+  shareFile(t, `${slug(site.name)}-GCP-WGS84-${stamp()}.csv`, 'text/csv');
+};
+$('#expChk').onclick = () => {
+  const a = gcpPts('CHK'); if (!a) return;
+  const t = ['Label,Northing,Easting,Elevation,Latitude,Longitude,Ellipsoid Height (m),Fix,H Acc (in)', ...a.map(p => [gcpLabel(p).replace(/,/g, ' '), p.N.toFixed(3), p.E.toFixed(3), p.elev.toFixed(3),
+    p.lat.toFixed(9), p.lon.toFixed(9), isNum(p.alt_m) ? p.alt_m.toFixed(3) : '', p.quality, (p.acc_m * FT * 12).toFixed(1)].join(','))].join('\r\n') + '\r\n';
+  shareFile(t, `${slug(site.name)}-CheckPoints-EPSG${epsg()}-${stamp()}.csv`, 'text/csv');
 };
 $('#expPnezd').onclick = () => {
   const t = sortedPts().map(p => [p.n, p.N.toFixed(3), p.E.toFixed(3), isNum(p.elev) ? p.elev.toFixed(3) : '', desc(p)].join(',')).join('\r\n') + '\r\n';
