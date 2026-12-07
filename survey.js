@@ -1,7 +1,7 @@
 // Site Grade – Survey / As-built mode (v1.7.0)
 // Shoot coded RTK points on a site with no plan, see them on USGS imagery, sync with Firebase,
 // export to Civil 3D (PNEZD), AutoCAD (DXF) and Google Earth (KML).
-const VERSION = '1.9.0';
+const VERSION = '1.9.1';
 const $ = s => document.querySelector(s);
 const FT = 3.28083989501;
 const isNum = v => typeof v === 'number' && isFinite(v);
@@ -335,15 +335,28 @@ $('#ptDel').onclick = function(){
 };
 
 /* list */
-$('#listOpen').onclick = () => {
-  if (!site) return toast('Open a site first');
+// v1.9.1: 🗑 on each row – tap once (turns red "Delete?"), tap again within 3 s to delete
+function renderList(){
   const pts = D.pts.slice().sort((a, b) => a.n - b.n);
   $('#listSum').textContent = `${pts.length} points · ${cal ? 'elevations from ' + cal.bmName + ' = ' + f2(cal.bmElev) : 'raw GPS heights (not calibrated)'}`;
-  $('#listBody').innerHTML = pts.map(p => `<tr data-id="${p.id}"><td>${p.n}</td><td>${p.code}${p.line ? ' ' + p.line : ''}</td><td>${isNum(p.elev) ? f2(p.elev) : '—'}</td><td style="color:${p.quality === 'rtk' ? 'var(--ok)' : 'var(--cut)'}">${p.quality === 'rtk' ? 'Fixed' : p.quality === 'float' ? 'Float' : 'GPS'}</td><td>${esc(p.note)}</td></tr>`).join('');
-  openSheet('listSheet');
+  $('#listBody').innerHTML = pts.map(p => `<tr data-id="${p.id}"><td>${p.n}</td><td>${CODE[p.code]?.gcp ? esc(gcpLabel(p)) : p.code + (p.line ? ' ' + p.line : '')}</td><td>${isNum(p.elev) ? f2(p.elev) : '—'}</td><td style="color:${p.quality === 'rtk' ? 'var(--ok)' : 'var(--cut)'}">${p.quality === 'rtk' ? 'Fixed' : p.quality === 'float' ? 'Float' : 'GPS'}</td><td>${esc(p.note)}</td><td><button class="rowDel" type="button" aria-label="Delete point ${p.n}">🗑</button></td></tr>`).join('');
+}
+$('#listOpen').onclick = () => {
+  if (!site) return toast('Open a site first');
+  renderList(); openSheet('listSheet');
 };
 $('#listBody').onclick = e => {
   const tr = e.target.closest('tr'); if (!tr) return; const p = D.pts.find(x => x.id === tr.dataset.id); if (!p) return;
+  const del = e.target.closest('.rowDel');
+  if (del) {
+    if (!(del.dataset.armed && Date.now() - del.dataset.armed < 3000)) {
+      del.dataset.armed = Date.now(); del.classList.add('armed'); del.textContent = 'Delete?';
+      setTimeout(() => { if (del.isConnected) { del.classList.remove('armed'); del.textContent = '🗑'; delete del.dataset.armed; } }, 3000);
+      return;
+    }
+    D.pts = D.pts.filter(x => x !== p); saveData(); renderPoints(); renderList(); toast(`Point #${p.n} deleted`);
+    return;
+  }
   closeSheets(); pauseFollow(); map.setView([p.lat, p.lon], 21); setTimeout(() => openPoint(p), 300);
 };
 

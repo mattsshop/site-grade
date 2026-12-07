@@ -39,6 +39,8 @@
   .elev b{font-size:26px;color:var(--accent)} .elev span{font-size:12px;color:var(--muted)}
   .codes{display:flex;gap:6px;overflow-x:auto;padding:2px 0 6px;scrollbar-width:none}
   .codes::-webkit-scrollbar{display:none}
+  .rowDel{background:none;border:1px solid var(--line);color:var(--text);border-radius:8px;padding:6px 9px;font-size:15px;min-width:40px}
+  .rowDel.armed{background:var(--cut);border-color:var(--cut);color:#fff;font-size:12px;font-weight:800}
   .code{flex:0 0 auto;border:1px solid var(--line);background:var(--panel2);color:var(--text);padding:9px 11px;border-radius:10px;font-size:15px;font-weight:800}
   .code.on{background:var(--accent);color:#111;border-color:var(--accent)}
   .row{display:flex;gap:8px}.row>*{flex:1}
@@ -159,7 +161,7 @@
 <div class="sheet" id="listSheet"><div class="grab"></div>
   <h3>Points</h3>
   <div class="muted" id="listSum"></div>
-  <table><thead><tr><th>#</th><th>Code</th><th>Elev</th><th>Fix</th><th>Note</th></tr></thead><tbody id="listBody"></tbody></table>
+  <table><thead><tr><th>#</th><th>Code</th><th>Elev</th><th>Fix</th><th>Note</th><th></th></tr></thead><tbody id="listBody"></tbody></table>
 </div>
 
 <!-- export -->
